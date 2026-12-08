@@ -27,6 +27,8 @@ class FakeTv(
 ) : TvShell {
     val commands = mutableListOf<String>()
     val pushed = mutableMapOf<String, ByteArray>()
+    /** All pushed bytes, including files later removed by the simulated shell. */
+    val pushHistory = mutableMapOf<String, ByteArray>()
 
     // Remote and files
     /** Key codes pressed through the remote, in order. */
@@ -104,6 +106,7 @@ class FakeTv(
     override suspend fun push(bytes: ByteArray, remotePath: String) {
         tick("push $remotePath")
         pushed[remotePath] = bytes
+        pushHistory[remotePath] = bytes
         files[remotePath] = "<apk ${bytes.size} bytes>"
         // A real APK names its package in the manifest (UTF-16 in binary XML): install that home screen.
         if (remotePath == Commands.APK_TMP) HomeApp.entries.firstOrNull { app ->
@@ -309,6 +312,11 @@ class FakeTv(
                 }
             }
             c == Commands.REMOVE_TMP -> { files.remove(Commands.APK_TMP); "" }
+            c.startsWith("pm install -r '/data/local/tmp/tidytv-") -> "$installAnswer\n"
+            c.startsWith("rm -f '/data/local/tmp/tidytv-") -> {
+                val path = c.removePrefix("rm -f '").removeSuffix("'")
+                files.remove(path); pushed.remove(path); ""
+            }
 
             c == Commands.RESOLVE_HOME -> home()?.let { "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n$it\n" }
                 ?: "No activity found\n"

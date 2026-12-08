@@ -63,8 +63,9 @@ tv-detox home screen, restore everything. Everything below comes later.
 
 ### File transfer and sideloading
 - Done in 0.4.0: send files from the phone to Downloads › TidyTV on the TV (streamed, progress,
-  free-space check, never overwrites). Still to do: browse/pull TV files, APK and split sideloading,
-  "send a phone app to the TV".
+  free-space check, never overwrites). Done on this branch: install one selected APK over ADB using
+  a temporary `/data/local/tmp` file and best-effort cleanup. Still to do: browse/pull TV files,
+  split APK bundles, "send a phone app to the TV".
 - Kadb 2.1.5 already has push/pull (Source/Sink), sync `listV2/statV2`, `install(Source,size)`,
   `installMultiple`, `uninstall`, `execCmd`, `abbExec`. Progress: wrap the Source in a counting okio
   ForwardingSource.
@@ -77,6 +78,8 @@ tv-detox home screen, restore everything. Everything below comes later.
   solrudev/Ackpine `ackpine-splits` (Apache-2.0).
 - "Send a phone app to the TV": `ApplicationInfo.sourceDir` + `splitSourceDirs`. Warn on ABI mismatch,
   no leanback entry (launch via `monkey -p`), touchscreen-only apps.
+- Pointer mode: investigate a separate, temporary virtual-HID helper (Android 10+ `/dev/uhid`); do
+  not treat the existing key-based touchpad as a mouse pointer. Implement and validate independently.
 - GPL, ideas only: aShellYou (good remote file-browser UX), App Manager, SAI.
 - Size: send file ~450 LOC; browse TV files ~700; APK/split sideload ~1,000; send phone app ~400.
 - Done in 0.6.0: looks for the Apple TV style home screen (Classic, Aurora, Glass, Scenes from upstream themes/) and your own photo as the wallpaper, shrunk to 1920x1080 JPEG on the phone first. Add-ons (Photo Prints, Weather) deferred.

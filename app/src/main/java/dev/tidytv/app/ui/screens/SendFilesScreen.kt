@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -57,8 +61,27 @@ fun SendFilesScreen(
     onRetry: (Int) -> Unit,
     onBack: () -> Unit,
     onFolder: (dev.tidytv.core.ops.SendFolder) -> Unit = {},
+    onInstallApk: (PickedFile) -> Unit = {},
 ) {
     val resolver = LocalContext.current.contentResolver
+    var pendingApk by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<PickedFile?>(null) }
+    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            var name = "app.apk"
+            var size = 0L
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val z = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (n >= 0 && !c.isNull(n)) name = c.getString(n) ?: name
+                        if (z >= 0 && !c.isNull(z)) size = c.getLong(z)
+                    }
+                }
+            }
+            pendingApk = PickedFile(name, size) { resolver.openInputStream(uri) ?: error("can't open") }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             val files = uris.map { uri ->
@@ -82,7 +105,12 @@ fun SendFilesScreen(
 
     ScreenFrame(
         top = { TopBar(back = "My TV", onBack = onBack, tvName = tvName) },
-        bottom = { BigButton("Choose files", { picker.launch(arrayOf("*/*")) }) },
+        bottom = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                BigButton("Choose files", { picker.launch(arrayOf("*/*")) })
+                TextLink("Install an APK on this TV", { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) })
+            }
+        },
     ) {
         if (s.items.isEmpty()) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -98,11 +126,21 @@ fun SendFilesScreen(
             }
         }
         FolderChoice(s.folder, enabled = !s.busy, onFolder)
+        s.installMessage?.let { Note(it) }
         s.freeBytes?.let { InfoChip(Icons.Rounded.SdStorage, "${formatBytes(it)} free on the TV", color = Tidy.Grey, textColor = Tidy.Ink) }
         s.items.forEach { SendRow(it, onCancel, onRetry) }
         if (s.items.isNotEmpty() && s.items.all { it.status == SendStatus.SENT }) {
             SafetyBanner("Sent. On the TV, open ${s.folder.title} › TidyTV.")
         }
+    }
+    pendingApk?.let { file ->
+        AlertDialog(
+            onDismissRequest = { pendingApk = null },
+            title = { Text("Install this app?") },
+            text = { Text("${file.name}\n\nThis installs the APK on ${tvName ?: "your TV"}. If the same app is already installed, Android may update it. Only install apps from sources you trust.") },
+            confirmButton = { TextButton(onClick = { pendingApk = null; onInstallApk(file) }) { Text("Install") } },
+            dismissButton = { TextButton(onClick = { pendingApk = null }) { Text("Cancel") } },
+        )
     }
 }
 

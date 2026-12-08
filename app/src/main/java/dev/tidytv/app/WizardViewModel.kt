@@ -289,8 +289,10 @@ data class FilesState(
     val items: List<SendItem> = emptyList(),
     val freeBytes: Long? = null,
     val folder: dev.tidytv.core.ops.SendFolder = dev.tidytv.core.ops.SendFolder.DOWNLOAD,
+    val installing: Boolean = false,
+    val installMessage: String? = null,
 ) {
-    val busy get() = items.any { it.status == SendStatus.SENDING || it.status == SendStatus.WAITING }
+    val busy get() = installing || items.any { it.status == SendStatus.SENDING || it.status == SendStatus.WAITING }
 }
 
 data class UiState(
@@ -925,6 +927,31 @@ class WizardViewModel(
         if (_ui.value.files.busy) return
         _ui.update { it.copy(files = it.files.copy(folder = folder)) }
         _ui.value.tv?.serial?.let { runCatching { store.saveSendFolder(it, folder.name) } }
+    }
+
+    /** Installs one explicitly selected APK on the connected TV. */
+    fun installApk(file: PickedFile) {
+        if (_ui.value.files.installing) return
+        if (!file.name.endsWith(".apk", ignoreCase = true) || file.size <= 0L) {
+            _ui.update { it.copy(files = it.files.copy(installMessage = "Choose a valid .apk file.")) }
+            return
+        }
+        _ui.update { it.copy(files = it.files.copy(installing = true, installMessage = "Installing ${file.name}…")) }
+        viewModelScope.launch {
+            var result: dev.tidytv.core.ops.ApkInstallResult = dev.tidytv.core.ops.ApkInstallResult.Disconnected
+            val connected = shell ?: if (reconnect()) shell else null
+            if (connected != null) {
+                result = tvLock.withLock { dev.tidytv.core.ops.ApkInstaller(connected).install(file.name, file.size, file.open) }
+            }
+            trace.line("install APK ${file.name}: $result")
+            val message = when (result) {
+                dev.tidytv.core.ops.ApkInstallResult.Installed -> "Installed ${file.name}."
+                dev.tidytv.core.ops.ApkInstallResult.Disconnected -> "The TV disconnected before installation finished."
+                dev.tidytv.core.ops.ApkInstallResult.NotAnApk -> "Choose a valid .apk file."
+                is dev.tidytv.core.ops.ApkInstallResult.Failed -> "Installation failed: ${result.detail}"
+            }
+            _ui.update { it.copy(files = it.files.copy(installing = false, installMessage = message)) }
+        }
     }
 
     /** Queues picked files and sends them one at a time into the chosen folder's TidyTV folder on the TV. */

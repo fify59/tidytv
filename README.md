@@ -77,7 +77,11 @@ Projectivy Launcher is a third home screen choice. TidyTV opens its page in the 
 🟧 Fire TV: clean-up only, Amazon's home screen stays<br>
 ❌ Samsung (Tizen) and LG (webOS): they don't run Android
 
-The remote and Send files work on Fire TV too.
+The remote, Send files and single-APK installation work on Fire TV too.
+
+From **Send files**, you can also choose an APK on your phone and install it on the TV over ADB.
+TidyTV stages it in `/data/local/tmp`, asks Android's package manager to install/update it, then
+removes the temporary file. Split APK bundles are not supported yet.
 
 Guides: [cleaning up a TV with Claude or another AI](https://tidytv.winkle.dev/guides/claude-code-google-tv/) ·
 [which apps are safe to turn off](https://tidytv.winkle.dev/guides/safe-to-disable-android-tv-apps/) ·
