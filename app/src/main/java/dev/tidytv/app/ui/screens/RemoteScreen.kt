@@ -291,9 +291,9 @@ private fun RoundIcon(icon: ImageVector, desc: String, enabled: Boolean, bg: Col
 
 // ---------- mode switch ----------
 
-@Composable
 private enum class RemotePadMode { DPAD, TOUCHPAD, POINTER }
 
+@Composable
 private fun ModeSwitch(mode: RemotePadMode, enabled: Boolean, onChange: (RemotePadMode) -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Tidy.BlueSoft).padding(4.dp)) {
