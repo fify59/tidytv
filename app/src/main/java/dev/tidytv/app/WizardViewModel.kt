@@ -264,6 +264,9 @@ data class RemoteState(
     /** The finished picture, waiting for the screen to share it; cleared once taken. */
     val shot: ByteArray? = null,
     val message: String? = null,
+    val pointerStarting: Boolean = false,
+    val pointerActive: Boolean = false,
+    val pointerMessage: String? = null,
 )
 
 /** The apps on the remote's shortcut bar. */
@@ -336,6 +339,8 @@ class WizardViewModel(
     private val demo: DemoBackend?,
     private val lists: () -> ListCatalog,
     private val launcherApk: (HomeApp) -> ByteArray?,
+    /** Standalone DEX used only by the TV-side virtual mouse helper. Android builds only. */
+    private val pointerHelper: (() -> ByteArray?)? = null,
     /** Turns an APK fetched from the TV into a PNG of its icon; returns the file path. Android only. */
     private val iconFromApk: ((pkg: String, apk: ByteArray) -> String?)? = null,
     /** The app's own name from its APK (the same file as the icon). Android only. */
@@ -632,6 +637,25 @@ class WizardViewModel(
 
     private var remote: dev.tidytv.core.ops.Remote? = null
     private var remoteShell: TvShell? = null
+    private var pointer: dev.tidytv.core.ops.RemotePointer? = null
+    private sealed interface PointerEvent {
+        data class Move(val x: Int, val y: Int) : PointerEvent
+        data class Scroll(val ticks: Int) : PointerEvent
+        data object Click : PointerEvent
+    }
+    private val pointerEvents = kotlinx.coroutines.channels.Channel<PointerEvent>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private val pointerSender = viewModelScope.launch {
+        for (event in pointerEvents) {
+            val p = pointer ?: continue
+            runCatching {
+                when (event) {
+                    is PointerEvent.Move -> p.move(event.x, event.y)
+                    is PointerEvent.Scroll -> p.scroll(event.ticks)
+                    PointerEvent.Click -> p.click()
+                }
+            }.onFailure { trace.line("pointer event: ${it.javaClass.simpleName}") }
+        }
+    }
 
     private fun remoteFor(s: TvShell): dev.tidytv.core.ops.Remote {
         if (remoteShell !== s) { remote?.close(); remote = dev.tidytv.core.ops.Remote(s); remoteShell = s }
@@ -654,6 +678,59 @@ class WizardViewModel(
     fun press(key: dev.tidytv.core.ops.RemoteKey) {
         viewModelScope.launch { withRemote { it.press(key) } }
     }
+
+    fun longPress(key: dev.tidytv.core.ops.RemoteKey) {
+        viewModelScope.launch { withRemote { it.longPress(key) } }
+    }
+
+    private var pointerAttempt = 0
+
+    /** Starts the TV-side helper only when the owner selects Pointer mode. */
+    fun startPointer() {
+        if (_ui.value.remote.pointerActive || _ui.value.remote.pointerStarting) return
+        val attempt = ++pointerAttempt
+        _ui.update { it.copy(remote = it.remote.copy(pointerStarting = true, pointerMessage = null)) }
+        viewModelScope.launch {
+            val helper = runCatching { pointerHelper?.invoke() }.getOrNull()
+            var created: dev.tidytv.core.ops.RemotePointer? = null
+            val result = if (helper == null) {
+                dev.tidytv.core.ops.PointerStartResult.Unavailable("This build doesn't include the pointer helper.")
+            } else {
+                withShell { s ->
+                    dev.tidytv.core.ops.RemotePointer(s, helper).also { created = it }.start()
+                } ?: dev.tidytv.core.ops.PointerStartResult.Disconnected
+            }
+            if (attempt != pointerAttempt) {
+                created?.stop()
+                return@launch
+            }
+            when (result) {
+                dev.tidytv.core.ops.PointerStartResult.Started -> {
+                    pointer = created
+                    _ui.update { it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = true, pointerMessage = null)) }
+                }
+                dev.tidytv.core.ops.PointerStartResult.Disconnected -> _ui.update {
+                    it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = false, pointerMessage = "The TV disconnected before Pointer mode could start."))
+                }
+                is dev.tidytv.core.ops.PointerStartResult.Unavailable -> _ui.update {
+                    it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = false, pointerMessage = result.reason))
+                }
+            }
+            trace.line("pointer start: $result")
+        }
+    }
+
+    fun stopPointer() {
+        pointerAttempt++
+        val current = pointer
+        pointer = null
+        _ui.update { it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = false)) }
+        if (current != null) viewModelScope.launch { current.stop() }
+    }
+
+    fun movePointer(dx: Int, dy: Int) { pointerEvents.trySend(PointerEvent.Move(dx, dy)) }
+    fun scrollPointer(ticks: Int) { pointerEvents.trySend(PointerEvent.Scroll(ticks)) }
+    fun clickPointer() { pointerEvents.trySend(PointerEvent.Click) }
 
     /** Types into the focused field on the TV. Characters `input text` can't send are dropped and the user is told. */
     fun type(text: String) {
@@ -716,8 +793,10 @@ class WizardViewModel(
                 return block(remoteFor(s))
             } catch (e: TvConnectionLost) {
                 trace.line("remote: ${e.message}")
+                pointer?.closeTransport(); pointer = null
                 remote?.close(); remote = null; remoteShell = null
                 shell = null
+                _ui.update { it.copy(remote = it.remote.copy(pointerActive = false, pointerStarting = false)) }
             }
         }
         _ui.update { it.copy(remote = it.remote.copy(message = "The TV stopped answering. Check it's on and on the same network.")) }
@@ -1756,6 +1835,7 @@ class WizardViewModel(
     }
 
     override fun onCleared() {
+        pointer?.closeTransport()
         backend?.close(shell)
     }
 }

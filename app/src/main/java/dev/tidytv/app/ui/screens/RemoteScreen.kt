@@ -1,5 +1,10 @@
 package dev.tidytv.app.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -8,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.PressGestureScope
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +59,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Remove
@@ -88,6 +96,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -100,6 +109,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.tidytv.app.RemoteApp
 import dev.tidytv.app.bar
@@ -116,6 +126,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import androidx.compose.ui.unit.min
 
@@ -124,6 +135,7 @@ private val PadPaper = Color(0xFFF3F7FF)
 private val HoldDelayMs = 350L
 private val HoldEveryMs = 125L // about 8 keys a second
 private val TouchpadStep = 48.dp
+private const val OK_LONG_PRESS_MS = 500L
 
 /** The phone remote: one screen, nothing to scroll. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -139,12 +151,39 @@ fun RemoteScreen(
     onPin: (String) -> Unit = {},
     onMovePin: (String, Int) -> Unit = { _, _ -> },
     onScreenshot: () -> Unit = {},
+    onLongPress: (RemoteKey) -> Unit = {},
+    onPointerStart: () -> Unit = {},
+    onPointerStop: () -> Unit = {},
+    onPointerMove: (Int, Int) -> Unit = { _, _ -> },
+    onPointerClick: () -> Unit = {},
+    onPointerScroll: (Int) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val enabled = !s.reconnecting
-    var touchpad by rememberSaveable { mutableStateOf(false) }
+    var mode by rememberSaveable { mutableStateOf(RemotePadMode.DPAD) }
     var keyboard by remember { mutableStateOf(false) }
     var allApps by remember { mutableStateOf(false) }
+    var voiceMessage by remember { mutableStateOf<String?>(null) }
+    val voiceInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (result.resultCode == Activity.RESULT_OK && !words.isNullOrEmpty()) onType(words)
+        else if (result.resultCode == Activity.RESULT_OK) voiceMessage = "No speech was recognized. Try again."
+    }
+    val speak: () -> Unit = {
+        voiceMessage = null
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to your TV")
+        }
+        runCatching { voiceInput.launch(intent) }
+            .onFailure { voiceMessage = "Voice input isn't available on this phone. You can still type instead." }
+    }
+    androidx.compose.runtime.LaunchedEffect(mode) {
+        if (mode == RemotePadMode.POINTER) onPointerStart() else onPointerStop()
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onPointerStop() }
+    }
     val press: (RemoteKey) -> Unit = { k ->
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         onKey(k)
@@ -165,14 +204,27 @@ fun RemoteScreen(
                         TextLink("OK", onDismissMessage)
                     }
                 }
+                if (voiceMessage != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                        Note(voiceMessage!!)
+                        TextLink("OK", { voiceMessage = null })
+                    }
+                }
 
                 Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.4f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ModeSwitch(touchpad, enabled) { touchpad = it }
+                    ModeSwitch(mode, enabled) { mode = it }
+                    if (mode == RemotePadMode.POINTER && s.pointerMessage != null) Note(s.pointerMessage)
 
                     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         val h = min(maxHeight, 420.dp)
                         Box(Modifier.fillMaxWidth().height(h)) {
-                            if (touchpad) Touchpad(enabled, press) else DPad(enabled, press)
+                            when (mode) {
+                                RemotePadMode.DPAD -> DPad(enabled, press, onLongPress)
+                                RemotePadMode.TOUCHPAD -> Touchpad(enabled, press)
+                                RemotePadMode.POINTER -> PointerPad(
+                                    enabled, s.pointerActive, s.pointerStarting, onPointerMove, onPointerClick, onPointerScroll, onPointerStart,
+                                )
+                            }
                         }
                     }
 
@@ -197,7 +249,7 @@ fun RemoteScreen(
         }
     }
 
-    if (keyboard) KeyboardSheet(enabled, press, onType) { keyboard = false }
+    if (keyboard) KeyboardSheet(enabled, press, onType, speak, voiceMessage) { keyboard = false }
     if (allApps) AppsSheet(s, onLaunch, onPin, onMovePin) { allApps = false }
 }
 
@@ -240,11 +292,14 @@ private fun RoundIcon(icon: ImageVector, desc: String, enabled: Boolean, bg: Col
 // ---------- mode switch ----------
 
 @Composable
-private fun ModeSwitch(touchpad: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+private enum class RemotePadMode { DPAD, TOUCHPAD, POINTER }
+
+private fun ModeSwitch(mode: RemotePadMode, enabled: Boolean, onChange: (RemotePadMode) -> Unit) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Tidy.BlueSoft).padding(4.dp)) {
-            Segment("D-pad", !touchpad, enabled) { onChange(false) }
-            Segment("Touchpad", touchpad, enabled) { onChange(true) }
+            Segment("D-pad", mode == RemotePadMode.DPAD, enabled) { onChange(RemotePadMode.DPAD) }
+            Segment("Touchpad", mode == RemotePadMode.TOUCHPAD, enabled) { onChange(RemotePadMode.TOUCHPAD) }
+            Segment("Pointer", mode == RemotePadMode.POINTER, enabled) { onChange(RemotePadMode.POINTER) }
         }
     }
 }
@@ -253,7 +308,7 @@ private fun ModeSwitch(touchpad: Boolean, enabled: Boolean, onChange: (Boolean) 
 private fun Segment(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val bg by animateColorAsState(if (selected) Color.White else Color.Transparent, label = "seg")
     Box(
-        Modifier.height(40.dp).widthIn(min = 104.dp)
+        Modifier.height(40.dp).widthIn(min = 80.dp)
             .then(if (selected) Modifier.shadow(3.dp, RoundedCornerShape(999.dp), ambientColor = Tidy.Blue.copy(alpha = 0.25f), spotColor = Tidy.Blue.copy(alpha = 0.25f)) else Modifier)
             .clip(RoundedCornerShape(999.dp)).background(bg)
             .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
@@ -289,7 +344,7 @@ private suspend fun PressGestureScope.repeatWhileHeld(tick: () -> Unit) = corout
 }
 
 @Composable
-private fun DPad(enabled: Boolean, press: (RemoteKey) -> Unit) {
+private fun DPad(enabled: Boolean, press: (RemoteKey) -> Unit, longPress: (RemoteKey) -> Unit) {
     val send by rememberUpdatedState(press)
     val on by rememberUpdatedState(enabled)
     var down by remember { mutableStateOf<Zone?>(null) }
@@ -312,7 +367,13 @@ private fun DPad(enabled: Boolean, press: (RemoteKey) -> Unit) {
                             down = z
                             try {
                                 val k = z.key
-                                if (k == null) { send(RemoteKey.OK); awaitRelease() }
+                                if (k == null) {
+                                    when (withTimeoutOrNull(OK_LONG_PRESS_MS) { tryAwaitRelease() }) {
+                                        true -> send(RemoteKey.OK)
+                                        null -> { longPress(RemoteKey.OK); tryAwaitRelease() }
+                                        false -> Unit
+                                    }
+                                }
                                 else repeatWhileHeld { send(k) }
                             } finally { down = null }
                         })
@@ -328,8 +389,8 @@ private fun DPad(enabled: Boolean, press: (RemoteKey) -> Unit) {
                 Chevron(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Right", enabled, down == Zone.RIGHT, Modifier.align(Alignment.Center).offset(x = mid)) { send(RemoteKey.RIGHT) }
                 val ok = down == Zone.OK
                 val okScale by animateFloatAsState(if (ok) 0.93f else 1f, label = "ok")
-                Box(
-                    Modifier.align(Alignment.Center).size(side * 0.4f).scale(okScale)
+            Box(
+                Modifier.align(Alignment.Center).size(side * 0.4f).scale(okScale)
                         .shadow(if (ok) 2.dp else 8.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = DeepBlue)
                         .clip(CircleShape).background(if (ok) Tidy.BlueSoft else Color.White)
                         .semantics { contentDescription = "OK"; role = Role.Button; onClick { send(RemoteKey.OK); true } },
@@ -422,6 +483,104 @@ private fun Touchpad(enabled: Boolean, press: (RemoteKey) -> Unit) {
             style = MaterialTheme.typography.bodyMedium, color = Tidy.Muted, textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 36.dp).clip(RoundedCornerShape(16.dp)).background(PadPaper.copy(alpha = 0.85f)).padding(10.dp),
         )
+    }
+}
+
+/** A real relative mouse surface. One finger moves/clicks; two fingers scroll the TV. */
+@Composable
+private fun PointerPad(
+    enabled: Boolean,
+    active: Boolean,
+    starting: Boolean,
+    onMove: (Int, Int) -> Unit,
+    onClick: () -> Unit,
+    onScroll: (Int) -> Unit,
+    onRetry: () -> Unit,
+) {
+    val move by rememberUpdatedState(onMove)
+    val click by rememberUpdatedState(onClick)
+    val scroll by rememberUpdatedState(onScroll)
+    val canUse = enabled && active
+    val shape = RoundedCornerShape(32.dp)
+    Box(
+        Modifier.fillMaxSize()
+            .shadow(10.dp, shape, ambientColor = Tidy.Blue.copy(alpha = 0.25f), spotColor = Tidy.Blue.copy(alpha = 0.3f))
+            .clip(shape).background(PadPaper)
+            .pointerInput(canUse) {
+                if (!canUse) return@pointerInput
+                awaitEachGesture {
+                    val first = awaitFirstDown(requireUnconsumed = false)
+                    var last = first.position
+                    var moved = false
+                    var multiTouch = false
+                    var wheelRemainder = 0f
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2) {
+                            if (!multiTouch) {
+                                multiTouch = true
+                                last = Offset(pressed.map { it.position.x }.average().toFloat(), pressed.map { it.position.y }.average().toFloat())
+                            } else {
+                                val centerX = pressed.map { it.position.x }.average().toFloat()
+                                val centerY = pressed.map { it.position.y }.average().toFloat()
+                                val delta = last.y - centerY
+                                wheelRemainder += delta / 40f
+                                val ticks = wheelRemainder.toInt()
+                                if (ticks != 0) { scroll(ticks); wheelRemainder -= ticks }
+                                last = Offset(centerX, centerY)
+                            }
+                            event.changes.forEach { it.consume() }
+                        } else if (multiTouch) {
+                            // Lifting either finger ends scrolling; don't turn the remaining finger into a click.
+                            if (pressed.isEmpty()) break
+                            event.changes.forEach { it.consume() }
+                        } else {
+                            val change = event.changes.firstOrNull { it.id == first.id } ?: break
+                            if (!change.pressed) {
+                                if (!moved) click()
+                                break
+                            }
+                            val delta = change.positionChange()
+                            last = change.position
+                            if (!moved && (change.position - first.position).getDistance() > viewConfiguration.touchSlop) moved = true
+                            if (moved) {
+                                move((delta.x * 1.5f).toInt(), (delta.y * 1.5f).toInt())
+                                change.consume()
+                            }
+                        }
+                    }
+                }
+            }
+            .semantics { contentDescription = "TV mouse pointer touch surface" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (starting) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                Spinner(); Spacer(Modifier.width(10.dp))
+                Text("Starting pointer…", style = MaterialTheme.typography.bodyLarge, color = Tidy.Muted)
+            }
+        } else if (!active) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Pointer isn't running", style = MaterialTheme.typography.titleMedium, color = Tidy.Ink)
+                TextLink("Try again", onRetry)
+            }
+        } else {
+            Canvas(Modifier.fillMaxSize()) {
+                val gap = 22.dp.toPx()
+                var y = gap
+                while (y < size.height) {
+                    var x = gap
+                    while (x < size.width) { drawCircle(Tidy.Blue.copy(alpha = 0.16f), 1.6.dp.toPx(), Offset(x, y)); x += gap }
+                    y += gap
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("↖", style = MaterialTheme.typography.displayLarge.copy(fontSize = 72.sp), color = Tidy.Blue)
+                Text("Move one finger · Tap to click · Two fingers to scroll", style = MaterialTheme.typography.bodyMedium,
+                    color = Tidy.Muted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp))
+            }
+        }
     }
 }
 
@@ -540,7 +699,14 @@ private fun QuickApps(s: RemoteState, enabled: Boolean, onLaunch: (RemoteApp) ->
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KeyboardSheet(enabled: Boolean, press: (RemoteKey) -> Unit, onType: (String) -> Unit, onClose: () -> Unit) {
+private fun KeyboardSheet(
+    enabled: Boolean,
+    press: (RemoteKey) -> Unit,
+    onType: (String) -> Unit,
+    onSpeak: () -> Unit,
+    voiceMessage: String?,
+    onClose: () -> Unit,
+) {
     var text by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     val send = {
@@ -549,7 +715,8 @@ private fun KeyboardSheet(enabled: Boolean, press: (RemoteKey) -> Unit, onType: 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Type on the TV", style = MaterialTheme.typography.titleMedium, color = Tidy.Ink)
+            Text("Type or speak on the TV", style = MaterialTheme.typography.titleMedium, color = Tidy.Ink)
+            voiceMessage?.let { Note(it) }
             OutlinedTextField(
                 value = text, onValueChange = { text = it }, enabled = enabled,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
@@ -560,6 +727,7 @@ private fun KeyboardSheet(enabled: Boolean, press: (RemoteKey) -> Unit, onType: 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 RoundIcon(Icons.AutoMirrored.Rounded.Backspace, "Delete", enabled, Tidy.BlueSoft, Tidy.Blue) { press(RemoteKey.DELETE) }
                 RoundIcon(Icons.AutoMirrored.Rounded.KeyboardReturn, "Enter", enabled, Tidy.BlueSoft, Tidy.Blue) { press(RemoteKey.ENTER) }
+                RoundIcon(Icons.Rounded.Mic, "Speak", enabled, Tidy.GreenSoft, Tidy.Green) { onSpeak() }
                 Spacer(Modifier.weight(1f))
                 Box(
                     Modifier.height(48.dp).clip(RoundedCornerShape(999.dp)).background(Tidy.Blue.copy(alpha = if (enabled) 1f else 0.5f))

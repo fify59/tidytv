@@ -24,6 +24,12 @@ class RemoteTest {
         assertEquals(listOf("KEYCODE_HOME", "KEYCODE_BACK"), tv.keys)
     }
 
+    @Test fun okCanBeSentAsALongKeyGesture() = runTest {
+        val tv = FakeTv.googleTv().apply { sessionSupported = true }
+        Remote(tv).longPress(RemoteKey.OK)
+        assertEquals(listOf("input keyevent --longpress KEYCODE_DPAD_CENTER"), tv.sessionCommands)
+    }
+
     @Test fun typingSendsEscapedText() = runTest {
         val tv = FakeTv.googleTv()
         val r = Remote(tv)

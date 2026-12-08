@@ -20,6 +20,7 @@ object RemoteCommands {
     const val PHONE_APPS = "cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
 
     fun key(k: RemoteKey) = "input keyevent ${k.code}"
+    fun longKey(k: RemoteKey) = "input keyevent --longpress ${k.code}"
     fun launch(app: TvApp) = "am start -n ${Commands.component(app.component)}"
 }
 
@@ -48,6 +49,9 @@ class Remote(private val tv: TvShell) : AutoCloseable {
     private var triedSession = false
 
     suspend fun press(key: RemoteKey) = send(RemoteCommands.key(key))
+
+    /** Sends Android's long-key gesture for controls with a hold action (currently OK). */
+    suspend fun longPress(key: RemoteKey) = send(RemoteCommands.longKey(key))
 
     /** Types [text] into whatever field has focus on the TV. False when nothing typable was left. */
     suspend fun type(text: String): Boolean {

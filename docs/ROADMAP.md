@@ -48,6 +48,9 @@ tv-detox home screen, restore everything. Everything below comes later.
 - Done in 0.4.0: the ADB remote (D-pad, OK, Back, Home, Menu, volume, power, media keys, typing, an
   "Apps on your TV" launcher) through a kept-open legacy `shell:` stream, on every TV incl. Fire TV.
   Still to do: the Android TV Remote Protocol v2 below (no developer mode, faster, wake from standby).
+- Added on this branch: an optional real mouse-pointer mode backed by a temporary virtual-HID helper
+  and phone-side speech recognition that sends recognized text. Pointer still needs manual testing
+  on physical Android TV devices; support depends on `/dev/uhid` access.
 - Hybrid. ADB baseline (already connected, the only open route on Fire TV), ideally scrcpy-server in
   control-only mode (Apache-2.0, millisecond key/text/touch injection). Plain `input keyevent` is a
   fallback: 50–150 ms on Android 12+, 300–1000 ms on older TVs and Fire OS.
@@ -78,8 +81,6 @@ tv-detox home screen, restore everything. Everything below comes later.
   solrudev/Ackpine `ackpine-splits` (Apache-2.0).
 - "Send a phone app to the TV": `ApplicationInfo.sourceDir` + `splitSourceDirs`. Warn on ABI mismatch,
   no leanback entry (launch via `monkey -p`), touchscreen-only apps.
-- Pointer mode: investigate a separate, temporary virtual-HID helper (Android 10+ `/dev/uhid`); do
-  not treat the existing key-based touchpad as a mouse pointer. Implement and validate independently.
 - GPL, ideas only: aShellYou (good remote file-browser UX), App Manager, SAI.
 - Size: send file ~450 LOC; browse TV files ~700; APK/split sideload ~1,000; send phone app ~400.
 - Done in 0.6.0: looks for the Apple TV style home screen (Classic, Aurora, Glass, Scenes from upstream themes/) and your own photo as the wallpaper, shrunk to 1920x1080 JPEG on the phone first. Add-ons (Photo Prints, Weather) deferred.

@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.tasks.compile.JavaCompile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -55,6 +56,7 @@ android {
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     sourceSets["main"].assets.directories += "build/generated/lists"
+    sourceSets["main"].assets.directories += "build/generated/pointer-assets"
 }
 
 // Snapshot of the upstream cleanyourtv lists, bundled so the app works offline.
@@ -75,6 +77,34 @@ val copyThemes by tasks.registering(Copy::class) {
     into(layout.buildDirectory.dir("generated/lists/themes"))
 }
 tasks.named("preBuild") { dependsOn(copyLists, copyThemes) }
+
+// A tiny standalone DEX is launched with app_process on the TV while Pointer mode is active.
+// It creates a temporary UHID mouse and exits (destroying it) when its ADB shell input closes.
+val pointerHelperClasses = layout.buildDirectory.dir("pointer-helper/classes")
+val compilePointerHelper by tasks.registering(JavaCompile::class) {
+    source(fileTree("src/pointerHelper/java") { include("**/*.java") })
+    classpath = files()
+    destinationDirectory.set(pointerHelperClasses)
+    options.release.set(8)
+}
+val pointerHelperDex = layout.buildDirectory.file("pointer-helper/tidytv-pointer.jar")
+val dexPointerHelper by tasks.registering(Exec::class) {
+    dependsOn(compilePointerHelper)
+    inputs.dir(pointerHelperClasses)
+    outputs.file(pointerHelperDex)
+    commandLine(
+        file("${android.sdkDirectory}/build-tools/${android.buildToolsVersion}/d8").absolutePath,
+        "--min-api", "26", "--output", pointerHelperDex.get().asFile.absolutePath,
+        pointerHelperClasses.get().asFile.absolutePath,
+    )
+}
+val copyPointerHelper by tasks.registering(Copy::class) {
+    dependsOn(dexPointerHelper)
+    from(pointerHelperDex)
+    into(layout.buildDirectory.dir("generated/pointer-assets/pointer"))
+    rename { "pointer-helper.jar" }
+}
+tasks.named("preBuild") { dependsOn(copyPointerHelper) }
 
 dependencies {
     implementation(project(":adb"))

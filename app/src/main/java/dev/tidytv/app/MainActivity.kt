@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
                     }) else null,
                     lists = { Store.loadLists(app.assets) },
                     launcherApk = { home -> runCatching { app.assets.open("launcher/${home.asset}").use { it.readBytes() } }.getOrNull() },
+                    pointerHelper = { runCatching { app.assets.open("pointer/pointer-helper.jar").use { it.readBytes() } }.getOrNull() },
                     iconFromApk = dev.tidytv.app.data.ApkIcons(app, store)::iconFromApk,
                     labelFromApk = dev.tidytv.app.data.ApkIcons(app, store)::labelFromApk,
                     updates = if (!dev.tidytv.app.data.UpdateCheck.needed(installerOf(app.packageName))) null
