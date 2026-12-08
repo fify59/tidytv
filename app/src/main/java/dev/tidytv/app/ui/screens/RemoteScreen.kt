@@ -64,11 +64,13 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -164,16 +166,18 @@ fun RemoteScreen(
     var keyboard by remember { mutableStateOf(false) }
     var allApps by remember { mutableStateOf(false) }
     var voiceMessage by remember { mutableStateOf<String?>(null) }
+    var voiceLanguageTag by rememberSaveable { mutableStateOf("") }
     val voiceInput = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val words = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (result.resultCode == Activity.RESULT_OK && !words.isNullOrEmpty()) onType(words)
         else if (result.resultCode == Activity.RESULT_OK) voiceMessage = "No speech was recognized. Try again."
     }
-    val speak: () -> Unit = {
+    val speak: (String) -> Unit = { languageTag ->
         voiceMessage = null
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to your TV")
+            if (languageTag.isNotBlank()) putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
         }
         runCatching { voiceInput.launch(intent) }
             .onFailure { voiceMessage = "Voice input isn't available on this phone. You can still type instead." }
@@ -249,7 +253,10 @@ fun RemoteScreen(
         }
     }
 
-    if (keyboard) KeyboardSheet(enabled, press, onType, speak, voiceMessage) { keyboard = false }
+    if (keyboard) KeyboardSheet(
+        enabled, press, onType, speak, voiceMessage, voiceLanguageTag,
+        onVoiceLanguage = { voiceLanguageTag = it }, onClose = { keyboard = false },
+    )
     if (allApps) AppsSheet(s, onLaunch, onPin, onMovePin) { allApps = false }
 }
 
@@ -704,8 +711,10 @@ private fun KeyboardSheet(
     enabled: Boolean,
     press: (RemoteKey) -> Unit,
     onType: (String) -> Unit,
-    onSpeak: () -> Unit,
+    onSpeak: (String) -> Unit,
     voiceMessage: String?,
+    voiceLanguageTag: String,
+    onVoiceLanguage: (String) -> Unit,
     onClose: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
@@ -713,11 +722,16 @@ private fun KeyboardSheet(
     val send = {
         if (text.isNotEmpty()) { onType(text); text = "" }
     }
+    var chooseLanguage by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Type or speak on the TV", style = MaterialTheme.typography.titleMedium, color = Tidy.Ink)
             voiceMessage?.let { Note(it) }
+            TextLink(
+                "Speech language: ${if (voiceLanguageTag.isBlank()) "Phone default" else voiceLanguageTag}",
+                { chooseLanguage = true }, small = true,
+            )
             OutlinedTextField(
                 value = text, onValueChange = { text = it }, enabled = enabled,
                 modifier = Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
@@ -728,7 +742,7 @@ private fun KeyboardSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 RoundIcon(Icons.AutoMirrored.Rounded.Backspace, "Delete", enabled, Tidy.BlueSoft, Tidy.Blue) { press(RemoteKey.DELETE) }
                 RoundIcon(Icons.AutoMirrored.Rounded.KeyboardReturn, "Enter", enabled, Tidy.BlueSoft, Tidy.Blue) { press(RemoteKey.ENTER) }
-                RoundIcon(Icons.Rounded.Mic, "Speak", enabled, Tidy.GreenSoft, Tidy.Green) { onSpeak() }
+                RoundIcon(Icons.Rounded.Mic, "Speak", enabled, Tidy.GreenSoft, Tidy.Green) { onSpeak(voiceLanguageTag) }
                 Spacer(Modifier.weight(1f))
                 Box(
                     Modifier.height(48.dp).clip(RoundedCornerShape(999.dp)).background(Tidy.Blue.copy(alpha = if (enabled) 1f else 0.5f))
@@ -739,6 +753,18 @@ private fun KeyboardSheet(
             }
         }
     }
+    if (chooseLanguage) AlertDialog(
+        onDismissRequest = { chooseLanguage = false },
+        title = { Text("Speech language") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("" to "Phone default", "en-US" to "English (US)", "es-ES" to "Español", "fr-FR" to "Français", "de-DE" to "Deutsch").forEach { (tag, label) ->
+                    TextLink(label, { onVoiceLanguage(tag); chooseLanguage = false })
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { chooseLanguage = false }) { Text("Done") } },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

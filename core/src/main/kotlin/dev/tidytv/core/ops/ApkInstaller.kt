@@ -3,7 +3,10 @@ package dev.tidytv.core.ops
 import java.io.InputStream
 import java.util.UUID
 
-/** Result of installing one APK selected by the owner. */
+/** One APK in a package, either the base APK or one of its split APKs. */
+data class ApkPart(val name: String, val size: Long, val open: () -> InputStream)
+
+/** Result of installing one APK or a base-plus-splits set selected by the owner. */
 sealed interface ApkInstallResult {
     data object Installed : ApkInstallResult
     data class Failed(val detail: String) : ApkInstallResult
@@ -13,13 +16,22 @@ sealed interface ApkInstallResult {
 
 /** Installs a phone-selected APK without storing it in shared TV storage. */
 class ApkInstaller(private val tv: TvShell) {
-    suspend fun install(name: String, size: Long, open: () -> InputStream): ApkInstallResult {
-        if (!name.endsWith(".apk", ignoreCase = true) || size <= 0L) return ApkInstallResult.NotAnApk
-        // Generated locally; never interpolate the picked filename into a shell command.
-        val remote = "/data/local/tmp/tidytv-${UUID.randomUUID()}.apk"
+    suspend fun install(name: String, size: Long, open: () -> InputStream): ApkInstallResult =
+        install(listOf(ApkPart(name, size, open)))
+
+    /** Installs a selected base APK and optional split APKs as one atomic package-manager session. */
+    suspend fun install(parts: List<ApkPart>): ApkInstallResult {
+        if (parts.isEmpty() || parts.any { !it.name.endsWith(".apk", ignoreCase = true) || it.size <= 0L }) {
+            return ApkInstallResult.NotAnApk
+        }
+        // Generated locally; picked filenames never enter a shell command.
+        val remotePaths = parts.indices.map { "/data/local/tmp/tidytv-${UUID.randomUUID()}-$it.apk" }
         return try {
-            open().use { tv.pushStream(it, size, remote) }
-            val result = tv.run("pm install -r '$remote'")
+            parts.forEachIndexed { index, part ->
+                part.open().use { tv.pushStream(it, part.size, remotePaths[index]) }
+            }
+            val command = if (remotePaths.size == 1) "pm install -r" else "pm install-multiple -r"
+            val result = tv.run("$command ${remotePaths.joinToString(" ") { "'$it'" }}")
             if (result.lineSequence().any { it.trim() == "Success" }) ApkInstallResult.Installed
             else ApkInstallResult.Failed(result.trim().take(240).ifEmpty { "The TV did not report whether installation succeeded." })
         } catch (_: TvConnectionLost) {
@@ -28,8 +40,8 @@ class ApkInstaller(private val tv: TvShell) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             ApkInstallResult.Failed(e.message ?: "The APK could not be read.")
         } finally {
-            // Best-effort cleanup; the path is generated from a UUID and fixed characters.
-            runCatching { tv.run("rm -f '$remote'") }
+            // Best-effort cleanup; paths contain only a fixed prefix, UUIDs and integers.
+            runCatching { tv.run("rm -f ${remotePaths.joinToString(" ") { "'$it'" }}") }
         }
     }
 }

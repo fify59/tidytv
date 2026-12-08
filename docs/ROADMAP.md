@@ -66,9 +66,10 @@ tv-detox home screen, restore everything. Everything below comes later.
 
 ### File transfer and sideloading
 - Done in 0.4.0: send files from the phone to Downloads › TidyTV on the TV (streamed, progress,
-  free-space check, never overwrites). Done on this branch: install one selected APK over ADB using
-  a temporary `/data/local/tmp` file and best-effort cleanup. Still to do: browse/pull TV files,
-  split APK bundles, "send a phone app to the TV".
+  free-space check, never overwrites). Done on this branch: install one APK or a selected
+  base-plus-split set over ADB using temporary `/data/local/tmp` files and best-effort cleanup.
+  Still to do: browse/pull TV files, automatic `.apks`/`.xapk`/`.apkm` split matching, "send a
+  phone app to the TV".
 - Kadb 2.1.5 already has push/pull (Source/Sink), sync `listV2/statV2`, `install(Source,size)`,
   `installMultiple`, `uninstall`, `execCmd`, `abbExec`. Progress: wrap the Source in a counting okio
   ForwardingSource.

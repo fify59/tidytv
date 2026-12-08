@@ -61,25 +61,27 @@ fun SendFilesScreen(
     onRetry: (Int) -> Unit,
     onBack: () -> Unit,
     onFolder: (dev.tidytv.core.ops.SendFolder) -> Unit = {},
-    onInstallApk: (PickedFile) -> Unit = {},
+    onInstallApks: (List<PickedFile>) -> Unit = {},
 ) {
     val resolver = LocalContext.current.contentResolver
-    var pendingApk by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<PickedFile?>(null) }
-    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            var name = "app.apk"
-            var size = 0L
-            runCatching {
-                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val z = c.getColumnIndex(OpenableColumns.SIZE)
-                        if (n >= 0 && !c.isNull(n)) name = c.getString(n) ?: name
-                        if (z >= 0 && !c.isNull(z)) size = c.getLong(z)
+    var pendingApks by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<List<PickedFile>?>(null) }
+    val apkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            pendingApks = uris.map { uri ->
+                var name = "app.apk"
+                var size = 0L
+                runCatching {
+                    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val z = c.getColumnIndex(OpenableColumns.SIZE)
+                            if (n >= 0 && !c.isNull(n)) name = c.getString(n) ?: name
+                            if (z >= 0 && !c.isNull(z)) size = c.getLong(z)
+                        }
                     }
                 }
+                PickedFile(name, size) { resolver.openInputStream(uri) ?: error("can't open") }
             }
-            pendingApk = PickedFile(name, size) { resolver.openInputStream(uri) ?: error("can't open") }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
@@ -108,7 +110,7 @@ fun SendFilesScreen(
         bottom = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 BigButton("Choose files", { picker.launch(arrayOf("*/*")) })
-                TextLink("Install an APK on this TV", { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) })
+                TextLink("Install APK(s) on this TV", { apkPicker.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream", "*/*")) })
             }
         },
     ) {
@@ -133,13 +135,14 @@ fun SendFilesScreen(
             SafetyBanner("Sent. On the TV, open ${s.folder.title} › TidyTV.")
         }
     }
-    pendingApk?.let { file ->
+    pendingApks?.let { files ->
+        val names = files.joinToString("\n") { it.name }
         AlertDialog(
-            onDismissRequest = { pendingApk = null },
-            title = { Text("Install this app?") },
-            text = { Text("${file.name}\n\nThis installs the APK on ${tvName ?: "your TV"}. If the same app is already installed, Android may update it. Only install apps from sources you trust.") },
-            confirmButton = { TextButton(onClick = { pendingApk = null; onInstallApk(file) }) { Text("Install") } },
-            dismissButton = { TextButton(onClick = { pendingApk = null }) { Text("Cancel") } },
+            onDismissRequest = { pendingApks = null },
+            title = { Text(if (files.size == 1) "Install this app?" else "Install these APKs together?") },
+            text = { Text("$names\n\n${if (files.size > 1) "Select the base APK and all splits for the same app. " else ""}This installs on ${tvName ?: "your TV"}. Only install APKs from sources you trust.") },
+            confirmButton = { TextButton(onClick = { pendingApks = null; onInstallApks(files) }) { Text("Install") } },
+            dismissButton = { TextButton(onClick = { pendingApks = null }) { Text("Cancel") } },
         )
     }
 }

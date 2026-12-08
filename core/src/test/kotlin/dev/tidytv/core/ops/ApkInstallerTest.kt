@@ -19,6 +19,22 @@ class ApkInstallerTest {
         assertTrue(tv.commands.any { it == "rm -f '$path'" })
     }
 
+    @Test fun installsBaseAndSplitsTogether() = runTest {
+        val tv = FakeTv.googleTv()
+        val base = byteArrayOf(1, 2, 3)
+        val split = byteArrayOf(4, 5)
+        assertEquals(ApkInstallResult.Installed, ApkInstaller(tv).install(listOf(
+            ApkPart("base.apk", base.size.toLong()) { base.inputStream() },
+            ApkPart("split_config.arm64_v8a.apk", split.size.toLong()) { split.inputStream() },
+        )))
+        val cmd = tv.commands.single { it.startsWith("pm install-multiple -r ") }
+        val paths = Regex("'/data/local/tmp/tidytv-[^']+\\.apk'").findAll(cmd).map { it.value.trim('\'') }.toList()
+        assertEquals(2, paths.size)
+        assertTrue(base.contentEquals(tv.pushHistory[paths[0]]))
+        assertTrue(split.contentEquals(tv.pushHistory[paths[1]]))
+        assertTrue(tv.commands.any { it == "rm -f '${paths[0]}' '${paths[1]}'" })
+    }
+
     @Test fun refusesNonApksWithoutOpeningTheFile() = runTest {
         val tv = FakeTv.googleTv()
         val result = ApkInstaller(tv).install("movie.mp4", 12, { error("must not open") })

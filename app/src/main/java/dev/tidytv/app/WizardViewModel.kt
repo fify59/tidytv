@@ -644,6 +644,7 @@ class WizardViewModel(
         data object Click : PointerEvent
     }
     private val pointerEvents = kotlinx.coroutines.channels.Channel<PointerEvent>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private var pointerHealthJob: Job? = null
     private val pointerSender = viewModelScope.launch {
         for (event in pointerEvents) {
             val p = pointer ?: continue
@@ -653,7 +654,14 @@ class WizardViewModel(
                     is PointerEvent.Scroll -> p.scroll(event.ticks)
                     PointerEvent.Click -> p.click()
                 }
-            }.onFailure { trace.line("pointer event: ${it.javaClass.simpleName}") }
+            }.onFailure { error ->
+                trace.line("pointer event: ${error.javaClass.simpleName}")
+                if (error is TvConnectionLost) {
+                    losePointer(p, "The TV disconnected. Reconnect, then tap Pointer to try again.", disconnected = true)
+                } else {
+                    losePointer(p, "The TV's pointer helper stopped. Tap Pointer to try again.", disconnected = false)
+                }
+            }
         }
     }
 
@@ -708,6 +716,7 @@ class WizardViewModel(
                 dev.tidytv.core.ops.PointerStartResult.Started -> {
                     pointer = created
                     _ui.update { it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = true, pointerMessage = null)) }
+                    created?.let(::monitorPointer)
                 }
                 dev.tidytv.core.ops.PointerStartResult.Disconnected -> _ui.update {
                     it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = false, pointerMessage = "The TV disconnected before Pointer mode could start."))
@@ -722,6 +731,7 @@ class WizardViewModel(
 
     fun stopPointer() {
         pointerAttempt++
+        pointerHealthJob?.cancel(); pointerHealthJob = null
         val current = pointer
         pointer = null
         _ui.update { it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = false)) }
@@ -731,6 +741,42 @@ class WizardViewModel(
     fun movePointer(dx: Int, dy: Int) { pointerEvents.trySend(PointerEvent.Move(dx, dy)) }
     fun scrollPointer(ticks: Int) { pointerEvents.trySend(PointerEvent.Scroll(ticks)) }
     fun clickPointer() { pointerEvents.trySend(PointerEvent.Click) }
+
+    private fun monitorPointer(target: dev.tidytv.core.ops.RemotePointer) {
+        pointerHealthJob?.cancel()
+        pointerHealthJob = viewModelScope.launch {
+            while (pointer === target && _ui.value.remote.pointerActive) {
+                delay(2_000)
+                when (target.healthCheck()) {
+                    dev.tidytv.core.ops.PointerHealth.ALIVE -> Unit
+                    dev.tidytv.core.ops.PointerHealth.STOPPED -> {
+                        losePointer(target, "The TV's pointer helper stopped. Tap Pointer to try again.", disconnected = false)
+                        break
+                    }
+                    dev.tidytv.core.ops.PointerHealth.DISCONNECTED -> {
+                        losePointer(target, "The TV disconnected. Reconnect, then tap Pointer to try again.", disconnected = true)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private fun losePointer(target: dev.tidytv.core.ops.RemotePointer, message: String, disconnected: Boolean) {
+        if (pointer !== target) return
+        pointer = null
+        pointerAttempt++
+        pointerHealthJob = null
+        target.closeTransport()
+        if (disconnected) {
+            val old = shell
+            shell = null
+            backend?.close(old)
+            remote?.close(); remote = null; remoteShell = null
+        }
+        _ui.update { it.copy(remote = it.remote.copy(pointerStarting = false, pointerActive = false, pointerMessage = message)) }
+        trace.line("pointer stopped: $message")
+    }
 
     /** Types into the focused field on the TV. Characters `input text` can't send are dropped and the user is told. */
     fun type(text: String) {
@@ -1008,25 +1054,26 @@ class WizardViewModel(
         _ui.value.tv?.serial?.let { runCatching { store.saveSendFolder(it, folder.name) } }
     }
 
-    /** Installs one explicitly selected APK on the connected TV. */
-    fun installApk(file: PickedFile) {
+    /** Installs one APK or an explicitly selected base-plus-split set on the connected TV. */
+    fun installApks(files: List<PickedFile>) {
         if (_ui.value.files.installing) return
-        if (!file.name.endsWith(".apk", ignoreCase = true) || file.size <= 0L) {
-            _ui.update { it.copy(files = it.files.copy(installMessage = "Choose a valid .apk file.")) }
+        if (files.isEmpty() || files.any { !it.name.endsWith(".apk", ignoreCase = true) || it.size <= 0L }) {
+            _ui.update { it.copy(files = it.files.copy(installMessage = "Choose one or more valid .apk files.")) }
             return
         }
-        _ui.update { it.copy(files = it.files.copy(installing = true, installMessage = "Installing ${file.name}…")) }
+        _ui.update { it.copy(files = it.files.copy(installing = true, installMessage = "Installing ${files.size} APK${if (files.size == 1) "" else "s"}…")) }
         viewModelScope.launch {
             var result: dev.tidytv.core.ops.ApkInstallResult = dev.tidytv.core.ops.ApkInstallResult.Disconnected
             val connected = shell ?: if (reconnect()) shell else null
             if (connected != null) {
-                result = tvLock.withLock { dev.tidytv.core.ops.ApkInstaller(connected).install(file.name, file.size, file.open) }
+                val parts = files.map { f -> dev.tidytv.core.ops.ApkPart(f.name, f.size, f.open) }
+                result = tvLock.withLock { dev.tidytv.core.ops.ApkInstaller(connected).install(parts) }
             }
-            trace.line("install APK ${file.name}: $result")
+            trace.line("install APK set (${files.size} files): $result")
             val message = when (result) {
-                dev.tidytv.core.ops.ApkInstallResult.Installed -> "Installed ${file.name}."
+                dev.tidytv.core.ops.ApkInstallResult.Installed -> "Installed ${if (files.size == 1) files.first().name else "${files.size} APK files"}."
                 dev.tidytv.core.ops.ApkInstallResult.Disconnected -> "The TV disconnected before installation finished."
-                dev.tidytv.core.ops.ApkInstallResult.NotAnApk -> "Choose a valid .apk file."
+                dev.tidytv.core.ops.ApkInstallResult.NotAnApk -> "Choose one or more valid .apk files."
                 is dev.tidytv.core.ops.ApkInstallResult.Failed -> "Installation failed: ${result.detail}"
             }
             _ui.update { it.copy(files = it.files.copy(installing = false, installMessage = message)) }

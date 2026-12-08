@@ -8,6 +8,8 @@ sealed interface PointerStartResult {
     data class Unavailable(val reason: String) : PointerStartResult
 }
 
+enum class PointerHealth { ALIVE, STOPPED, DISCONNECTED }
+
 /** Starts a short-lived TV-side UHID mouse and streams relative reports over its shell stdin. */
 class RemotePointer(private val tv: TvShell, private val helperJar: ByteArray) {
     private var session: ShellSession? = null
@@ -61,6 +63,14 @@ class RemotePointer(private val tv: TvShell, private val helperJar: ByteArray) {
 
     suspend fun scroll(ticks: Int) {
         if (ticks != 0) session?.send(PointerProtocol.scroll(ticks.coerceIn(-127, 127)))
+    }
+
+    /** The helper keeps its status file until it exits, so this detects a helper that died silently. */
+    suspend fun healthCheck(): PointerHealth = try {
+        val status = statusPath ?: return PointerHealth.STOPPED
+        if (tv.run("cat '$status' 2>/dev/null").trim() == "READY") PointerHealth.ALIVE else PointerHealth.STOPPED
+    } catch (_: TvConnectionLost) {
+        PointerHealth.DISCONNECTED
     }
 
     suspend fun stop() {

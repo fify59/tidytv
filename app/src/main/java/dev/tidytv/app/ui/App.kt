@@ -154,7 +154,7 @@ private fun StepScreen(step: Step, s: UiState, vm: WizardViewModel?, onShareLogs
             onPointerMove = { x, y -> vm?.movePointer(x, y) }, onPointerClick = { vm?.clickPointer() },
             onPointerScroll = { vm?.scrollPointer(it) },
         )
-        Step.SEND_FILES -> SendFilesScreen(s.files, s.tv?.title, { vm?.sendFiles(it) }, { vm?.cancelFile(it) }, { vm?.retryFile(it) }, { vm?.toHub() }, { vm?.setSendFolder(it) }, { vm?.installApk(it) })
+        Step.SEND_FILES -> SendFilesScreen(s.files, s.tv?.title, { vm?.sendFiles(it) }, { vm?.cancelFile(it) }, { vm?.retryFile(it) }, { vm?.toHub() }, { vm?.setSendFolder(it) }, { vm?.installApks(it) })
         Step.UNSUPPORTED -> UnsupportedScreen { vm?.back() }
         Step.GET_READY -> GetReadyScreen(s.wizard.kind, s.wizard.mode) { vm?.ready() }
         Step.CONNECT -> ConnectScreen(s.connect, { vm?.connect(it) }, onShareLogs)

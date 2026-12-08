@@ -312,10 +312,12 @@ class FakeTv(
                 }
             }
             c == Commands.REMOVE_TMP -> { files.remove(Commands.APK_TMP); "" }
-            c.startsWith("pm install -r '/data/local/tmp/tidytv-") -> "$installAnswer\n"
+            c.startsWith("pm install -r '/data/local/tmp/tidytv-") || c.startsWith("pm install-multiple -r '/data/local/tmp/tidytv-") -> "$installAnswer\n"
             c.startsWith("rm -f '/data/local/tmp/tidytv-") -> {
-                val path = c.removePrefix("rm -f '").removeSuffix("'")
-                files.remove(path); pushed.remove(path); ""
+                c.removePrefix("rm -f ").split("' '").map { it.trim('\'') }.forEach { path ->
+                    files.remove(path); pushed.remove(path)
+                }
+                ""
             }
 
             c == Commands.RESOLVE_HOME -> home()?.let { "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n$it\n" }
