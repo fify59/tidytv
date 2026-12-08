@@ -1,5 +1,6 @@
 import java.util.Properties
 import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.jvm.tasks.Jar
 
 plugins {
     alias(libs.plugins.android.application)
@@ -81,23 +82,30 @@ tasks.named("preBuild") { dependsOn(copyLists, copyThemes) }
 // A tiny standalone DEX is launched with app_process on the TV while Pointer mode is active.
 // It creates a temporary UHID mouse and exits (destroying it) when its ADB shell input closes.
 val pointerHelperClasses = layout.buildDirectory.dir("pointer-helper/classes")
+val pointerHelperClassJar = layout.buildDirectory.file("pointer-helper/classes.jar")
 val compilePointerHelper by tasks.registering(JavaCompile::class) {
     source(fileTree("src/pointerHelper/java") { include("**/*.java") })
     classpath = files()
     destinationDirectory.set(pointerHelperClasses)
     options.release.set(8)
 }
+val jarPointerHelper by tasks.registering(Jar::class) {
+    dependsOn(compilePointerHelper)
+    from(pointerHelperClasses)
+    archiveFileName.set("classes.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("pointer-helper"))
+}
 val pointerHelperDex = layout.buildDirectory.file("pointer-helper/tidytv-pointer.jar")
 val androidSdk = providers.environmentVariable("ANDROID_HOME")
     .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
 val dexPointerHelper by tasks.registering(Exec::class) {
-    dependsOn(compilePointerHelper)
-    inputs.dir(pointerHelperClasses)
+    dependsOn(jarPointerHelper)
+    inputs.file(pointerHelperClassJar)
     outputs.file(pointerHelperDex)
     commandLine(
         file("${androidSdk.get()}/build-tools/${android.buildToolsVersion}/d8").absolutePath,
         "--min-api", "26", "--output", pointerHelperDex.get().asFile.absolutePath,
-        pointerHelperClasses.get().asFile.absolutePath,
+        pointerHelperClassJar.get().asFile.absolutePath,
     )
 }
 val copyPointerHelper by tasks.registering(Copy::class) {
