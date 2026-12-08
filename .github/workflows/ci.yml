@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      record_screenshots:
+        description: Regenerate screenshot references before verification
+        required: false
+        type: boolean
+        default: false
 
 jobs:
   test:
@@ -20,6 +26,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests (no TV)
         run: ./gradlew test --stacktrace
+      - name: Record screenshot references
+        if: github.event_name == 'workflow_dispatch' && inputs.record_screenshots
+        run: ./gradlew :app:recordRoborazziDebug --stacktrace
       - name: Screenshot tests
         run: ./gradlew :app:verifyRoborazziDebug --stacktrace
       - name: Debug APK
@@ -31,4 +40,5 @@ jobs:
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/roborazzi/
+            app/src/test/screenshots/
             **/build/reports/tests/
