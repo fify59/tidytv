@@ -88,12 +88,14 @@ val compilePointerHelper by tasks.registering(JavaCompile::class) {
     options.release.set(8)
 }
 val pointerHelperDex = layout.buildDirectory.file("pointer-helper/tidytv-pointer.jar")
+val androidSdk = providers.environmentVariable("ANDROID_HOME")
+    .orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
 val dexPointerHelper by tasks.registering(Exec::class) {
     dependsOn(compilePointerHelper)
     inputs.dir(pointerHelperClasses)
     outputs.file(pointerHelperDex)
     commandLine(
-        file("${android.sdkDirectory}/build-tools/${android.buildToolsVersion}/d8").absolutePath,
+        file("${androidSdk.get()}/build-tools/${android.buildToolsVersion}/d8").absolutePath,
         "--min-api", "26", "--output", pointerHelperDex.get().asFile.absolutePath,
         pointerHelperClasses.get().asFile.absolutePath,
     )
