@@ -314,7 +314,8 @@ private fun Segment(label: String, selected: Boolean, enabled: Boolean, onClick:
             .clickable(enabled = enabled, role = Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) Tidy.Blue else Tidy.Muted, modifier = Modifier.padding(horizontal = 14.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+            color = if (selected) Tidy.Blue else Tidy.Muted, modifier = Modifier.padding(horizontal = 6.dp))
     }
 }
 
