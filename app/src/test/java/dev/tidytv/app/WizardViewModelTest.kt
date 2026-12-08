@@ -542,6 +542,19 @@ class WizardViewModelTest {
         assertEquals(Step.HUB, vm.ui.value.wizard.step)
     }
 
+    @Test fun appLaunchAutomaticallyReconnectsToTheMostRecentlyUsedTv() = runTest(dispatcher) {
+        val demo = DemoBackend()
+        val first = vm(demo)
+        first.choose(TvKind.ANDROID_TV)
+        connectToDemo(first, tidy = false)
+        assertEquals(Step.HUB, first.ui.value.wizard.step)
+
+        val relaunched = vm(demo)
+        advanceUntilIdle()
+        assertEquals(Step.HUB, relaunched.ui.value.wizard.step)
+        assertEquals(DemoBackend.DEMO.host, relaunched.ui.value.tv?.host)
+    }
+
     @Test fun filesAreSentOneByOneIntoTheTvFolder() = runTest(dispatcher) {
         val demo = DemoBackend()
         val vm = vm(demo)

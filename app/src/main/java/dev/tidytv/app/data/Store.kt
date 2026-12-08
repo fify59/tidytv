@@ -10,7 +10,16 @@ import java.io.File
 
 /** A TV this phone has worked on, for the "My TVs" screen and reconnecting after an IP change. */
 @Serializable
-data class KnownTv(val serial: String, val title: String, val model: String, val host: String, val lastSeen: Long)
+data class KnownTv(
+    val serial: String,
+    val title: String,
+    val model: String,
+    val host: String,
+    val lastSeen: Long,
+    /** Connection route remembered for seamless reconnect; defaults preserve older tv.json files. */
+    val legacyOpen: Boolean = true,
+    val tlsPort: Int? = null,
+)
 
 /**
  * Everything TidyTV keeps on the phone:

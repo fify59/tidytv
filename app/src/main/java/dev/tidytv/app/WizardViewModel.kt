@@ -356,10 +356,14 @@ class WizardViewModel(
 ) : ViewModel() {
     private val _ui = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = _ui.asStateFlow()
+    private val savedConnectRoutes = mutableMapOf<String, dev.tidytv.app.data.KnownTv>()
 
     init {
-        _ui.update { it.copy(savedTvs = runCatching { store.knownTvs() }.getOrDefault(emptyList()).sortedByDescending { t -> t.lastSeen }) }
+        val saved = runCatching { store.knownTvs() }.getOrDefault(emptyList()).sortedByDescending { it.lastSeen }
+        _ui.update { it.copy(savedTvs = saved) }
         probeSaved()
+        // Re-open the last TV automatically so the owner doesn't need to pick it again per launch.
+        saved.firstOrNull()?.let { preferred -> viewModelScope.launch { connectSaved(preferred) } }
         updates?.let { u ->
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                 u.check()?.let { info -> _ui.update { it.copy(update = info) } }
@@ -455,7 +459,8 @@ class WizardViewModel(
 
     /** One tap on a saved TV: straight to connecting, no setup steps. The saved key means no Allow prompt. */
     fun connectSaved(tv: dev.tidytv.app.data.KnownTv) {
-        pendingSaved = FoundTv(tv.host, name = tv.title, model = tv.model, legacyOpen = true)
+        pendingSaved = FoundTv(tv.host, name = tv.title, model = tv.model, legacyOpen = tv.legacyOpen, tlsPort = tv.tlsPort)
+        savedConnectRoutes[tv.host] = tv
         wizard(WizardEvent.ConnectSaved)
     }
     fun toDone() = wizard(WizardEvent.ToDone)
@@ -510,9 +515,27 @@ class WizardViewModel(
     private fun startConnect(tv: FoundTv) {
         connectJob?.cancel()
         connectJob = viewModelScope.launch {
-            val b = backendFor(tv)
-            val link = b.connect(tv) { connect(ConnectEvent.AwaitingAllow) }
-            if (link.attempt == Attempt.CONNECTED && link.shell != null) onLinked(b, tv, link.shell)
+            var target = tv
+            val b = backendFor(target)
+            var link = b.connect(target) { connect(ConnectEvent.AwaitingAllow) }
+            val saved = savedConnectRoutes.remove(tv.host)
+            if (saved != null && link.attempt != Attempt.CONNECTED) {
+                // DHCP and wireless-debugging ports may change between app launches.
+                val rediscovered = runCatching {
+                    withTimeoutOrNull(8_000) {
+                        b.scan().first { found ->
+                            (found.name != null && found.name == saved.title) ||
+                                (found.model != null && found.model == saved.model && found.host == saved.host)
+                        }
+                    }
+                }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                    .getOrNull()
+                if (rediscovered != null) {
+                    target = rediscovered
+                    link = b.connect(target) { connect(ConnectEvent.AwaitingAllow) }
+                }
+            }
+            if (link.attempt == Attempt.CONNECTED && link.shell != null) onLinked(b, target, link.shell)
             connect(ConnectEvent.Result(link.attempt, link.message))
         }
     }
@@ -562,7 +585,10 @@ class WizardViewModel(
             title = tv.name ?: snap.info.displayName, model = tv.model ?: snap.info.displayName, host = tv.host,
             serial = snap.info.serial, sdk = snap.info.sdk, release = snap.info.release,
         )
-        store.remember(KnownTv(summary.serial, summary.title, summary.model, tv.host, System.currentTimeMillis()))
+        store.remember(KnownTv(
+            summary.serial, summary.title, summary.model, tv.host, System.currentTimeMillis(),
+            legacyOpen = tv.legacyOpen, tlsPort = tv.tlsPort,
+        ))
         store.markOnboarded()
         trace.line("tv ${snap.info.displayName} sdk ${snap.info.sdk} home ${snap.home}")
         _ui.update { it.copy(tv = summary) }

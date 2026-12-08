@@ -79,6 +79,10 @@ Projectivy Launcher is a third home screen choice. TidyTV opens its page in the 
 
 The remote, Send files and APK installation work on Fire TV too.
 
+After the first successful connection, TidyTV remembers that TV and reconnects to the most recently
+used TV when the app is opened again. Saved TVs remain available on the Welcome screen to switch to
+another one.
+
 The remote has D-pad, directional touchpad and **Pointer** modes. Pointer mode starts a small,
 temporary virtual-mouse helper on the TV (Android 10+ with `/dev/uhid` access); it stops when you
 leave the remote. In the keyboard sheet, **Speak** uses the phone's speech recognizer and sends only
